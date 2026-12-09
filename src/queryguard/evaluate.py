@@ -35,11 +35,14 @@ def normalized(rows: list[list]) -> list[tuple]:
     return sorted([tuple(str(value) for value in row) for row in rows])
 
 
-def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool) -> dict:
+def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progress_path: Path | None = None) -> dict:
     # BIRD measures SQL quality on public benchmark data; demo policy is evaluated separately.
     agent = QueryAgent(policy=Policy(sensitive_columns=(), detail_tables=(), max_rows=10000, timeout_seconds=10), max_repairs=2 if repair else 0)
     records = []
-    for item in samples[:limit]:
+    if progress_path and progress_path.is_file():
+        records = [json.loads(line) for line in progress_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        records = records[:limit]
+    for index, item in enumerate(samples[len(records):limit], start=len(records)):
         db_id = item["db_id"]
         path = db_root / db_id / f"{db_id}.sqlite"
         if not path.is_file():
@@ -56,6 +59,11 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool) -> di
             record = {"db_id": db_id, "status": "error", "accurate": False, "model_calls": 0, "repaired": False, "error": str(exc)}
         record["latency_ms"] = round((time.monotonic() - start) * 1000, 2)
         records.append(record)
+        if progress_path:
+            progress_path.parent.mkdir(parents=True, exist_ok=True)
+            with progress_path.open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+        print(f"{'agent' if repair else 'baseline'} {index + 1}/{min(limit, len(samples))}: {record['status']} ({record['latency_ms']} ms)", flush=True)
     n = len(records)
     latencies = sorted(r["latency_ms"] for r in records)
     percentile = lambda p: latencies[min(n - 1, int((n - 1) * p))] if n else None
@@ -79,8 +87,8 @@ def main() -> None:
     if args.db_ids:
         samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
     report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
-              "baseline": evaluate(samples, args.db_root, args.limit, repair=False),
-              "agent": evaluate(samples, args.db_root, args.limit, repair=True),
+              "baseline": evaluate(samples, args.db_root, args.limit, repair=False, progress_path=args.output.with_suffix(".baseline.jsonl")),
+              "agent": evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl")),
               "safety": safety_report(args.safety_db)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
