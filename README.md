@@ -15,6 +15,8 @@ uvicorn queryguard.api:app --reload
 
 访问 `http://127.0.0.1:8000/docs`，或者在另一终端运行 `streamlit run src/queryguard/ui.py`。示例问题：`各区域的已支付销售额是多少？`。本机已有 Ollama 模型时无需重复下载。
 
+Streamlit 左侧可切换到“评测面板”，直接读取 `results/bird_routing_100.json` 展示基线与 Agent 指标。
+
 Docker 使用 `docker compose up --build` 启动 API 与独立 Ollama 容器。首次运行还需执行 `docker compose exec ollama ollama pull qwen3:4b`；容器中的模型与宿主机模型分开存储。Streamlit 界面上的客户明细确认仅用于本地演示，API 仍按默认策略拒绝明细。
 
 ## 安全边界
@@ -33,7 +35,7 @@ SQLGlot 解析整条 SQL，只允许单条查询；拒绝写入、管理命令�
 
 ```powershell
 python -m queryguard.preflight --limit 100
-queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --questions data/bird/mini_dev_sqlite.json --db-root data/bird/dev_databases
+queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --repair-think off --questions data/bird/mini_dev_sqlite.json --db-root data/bird/dev_databases
 pytest -q
 ```
 
