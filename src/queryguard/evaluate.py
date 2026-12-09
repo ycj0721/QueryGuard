@@ -89,6 +89,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("results/benchmark.json"))
     parser.add_argument("--safety-db", type=Path, default=Path("data/demo.sqlite"))
     parser.add_argument("--repair-think", choices=["on", "off"], default="on")
+    parser.add_argument("--baseline-only", action="store_true")
     args = parser.parse_args()
     os.environ["QUERYGUARD_REPAIR_THINK"] = "1" if args.repair_think == "on" else "0"
     samples = json.loads(args.questions.read_text(encoding="utf-8"))
@@ -99,8 +100,9 @@ def main() -> None:
               "model": os.getenv("OLLAMA_MODEL", "qwen3:4b"),
               "repair_think": os.getenv("QUERYGUARD_REPAIR_THINK", "1"),
               "baseline": baseline,
-              "agent": evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl"), baseline_records=baseline["records"]),
               "safety": safety_report(args.safety_db)}
+    if not args.baseline_only:
+        report["agent"] = evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl"), baseline_records=baseline["records"])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: {k: v for k, v in value.items() if k != "records"} for key, value in report.items() if isinstance(value, dict)}, ensure_ascii=False, indent=2))

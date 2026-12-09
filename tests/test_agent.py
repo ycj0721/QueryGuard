@@ -59,3 +59,12 @@ def test_cpu_repair_mode_can_disable_thinking(tmp_path, monkeypatch):
     result = QueryAgent(model=model).ask("How many orders?", db, seed_sql="SELECT bogus FROM orders")
     assert result["status"] == "success"
     assert model.think_values == [False]
+
+
+def test_repair_stops_after_two_attempts(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT bogus FROM orders"] * 3)
+    result = QueryAgent(model=model).ask("How many orders?", db)
+    assert result["status"] == "error"
+    assert result["attempts"] == 3
+    assert result["model_calls"] == 3

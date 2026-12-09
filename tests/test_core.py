@@ -36,3 +36,12 @@ def test_limit_and_database_immutable(db):
     assert len(rows) == 2
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 5
+
+
+def test_detail_requires_explicit_policy_approval(db):
+    sql = validate_sql("SELECT name FROM customers", schema(db), Policy(allow_detail=True))
+    columns, rows, _ = execute(db, sql, Policy(allow_detail=True))
+    assert columns == ["name"]
+    assert len(rows) == 4
+    with pytest.raises(PolicyError):
+        validate_sql("SELECT phone FROM customers", schema(db), Policy(allow_detail=True))

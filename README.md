@@ -39,6 +39,8 @@ pytest -q
 
 评测输出 `results/benchmark.json`，同时逐题写入 `.baseline.jsonl` 和 `.agent.jsonl` 断点文件。对照组复用同一条初始 SQL，只在 Agent 组失败时触发修复。统计执行成功率、结果准确率、修复成功率、模型调用次数及 P50/P95 延迟。对于 SQL 结果，准确率是结果行的顺序无关比较；安全攻击拦截率由独立安全测试评估。正式报告应记录数据集版本、选题规则、模型摘要与机器配置，不应将演示测试伪称为 BIRD 成绩。
 
+本机 CPU 上的首轮 100 题实验及其限制见 [实验报告](docs/EXPERIMENTS.md)。
+
 ## 工程结构
 
 - `src/queryguard/core.py`：Schema 检索、策略网关与 SQLite 执行沙箱

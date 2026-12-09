@@ -1,0 +1,41 @@
+# Experiments · 2026-12-10
+
+## Setup
+
+- Local `qwen3:4b` via Ollama, model ID `359d7dd4bcda`; inference was CPU-only.
+- BIRD Mini-Dev 2026 SQLite questions, first 100 records after filtering to `thrombosis_prediction` and `toxicology` in dataset order. The filtered pool contains 118 questions.
+- Questions fetched from the official Hugging Face dataset path through a reachable mirror. SQLite files extracted by HTTP Range from the [BIRD-maintained archive](https://github.com/bird-bench/mini_dev/blob/main/llm/mini_dev_data/README.md). All 100 gold SQL queries passed `queryguard.preflight`.
+- Converted questions JSON SHA256: `ADD46CAE815221CEE3FA83450012A4FF8CDCCA74CB6E4A2C828F96258F24EEEF`.
+- SQLite SHA256: thrombosis `87583183C3DC472FBA04DE702965560A9D7C0A548836613F242317E0EEB83F00`; toxicology `35EF27AE6BDFDA530E125ED369666AC0ABB8BC8C0BCC0AD09407F547ECB61A93`.
+- `QUERYGUARD_REPAIR_THINK=0` for the 100-question CPU run. Default interactive configuration remains `1`. Baseline and Agent used the same initial SQL per question. Timeout: 10 seconds per SQL, 120 seconds per non-thinking model call. Repair limit: two attempts.
+
+## 100-question result
+
+| Metric | Single generation | Agent with repair |
+| --- | ---: | ---: |
+| SQL execution success (including empty results) | 66/100 | 70/100 |
+| Exact result accuracy | 4/100 | 4/100 |
+| Correct after repair / repair attempted | — | 0/30 |
+| Average model calls | 0.97 | 1.44 |
+| P50 latency | 18.235 s | 20.781 s |
+| P95 latency | 32.344 s | 94.422 s |
+
+The independent 10-query attack set was blocked 10/10 times. The set is small and hand-crafted; this is a regression result, not a general security guarantee. `results/bird_cpu_100.json` and its JSONL checkpoints hold the local per-item evidence and are intentionally Git-ignored with the BIRD data.
+
+The Agent improved execution success by four percentage points but did not improve answer accuracy. Many successful SQL statements selected the wrong rows or used incorrect thresholds. A repair loop driven only by execution feedback cannot identify those semantic failures. Some repairs generated SQL that the gateway blocked, and several local model calls timed out. Current result validation checks structural execution and presents evidence; it does not prove that a natural-language question was answered correctly.
+
+## Prompt ablation
+
+On the same first 20 questions, a longer instruction emphasizing exact dates, quoting and distinct patient counts reduced execution success from 15/20 to 10/20; exact accuracy stayed at 2/20. That prompt and the associated typed-schema variant were reverted. The files remain locally in `results/prompt_v2_20.*` for inspection.
+
+## Reproduce
+
+```powershell
+python -m queryguard.download_bird
+python -m queryguard.range_databases
+queryguard-demo
+python -m queryguard.preflight --limit 100
+queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --repair-think off --output results/bird_cpu_100.json
+```
+
+The final command resumes its two JSONL checkpoint files if present. Delete or use a new output stem when changing the model, prompt, dataset, database selection or repair configuration. For stronger evaluation, expand to the remaining BIRD databases, implement value and semantic checks, and report accuracy by difficulty and error type.
