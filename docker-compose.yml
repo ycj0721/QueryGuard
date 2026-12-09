@@ -1,0 +1,19 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+  api:
+    build: .
+    environment:
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen3:4b
+      QUERYGUARD_DB: data/demo.sqlite
+    ports:
+      - "8000:8000"
+    depends_on:
+      - ollama
+volumes:
+  ollama_data:

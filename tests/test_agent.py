@@ -1,0 +1,30 @@
+from queryguard.agent import QueryAgent
+from queryguard.demo import create_demo
+
+
+class FakeModel:
+    def __init__(self, outputs):
+        self.outputs = iter(outputs)
+        self.think_values = []
+
+    def generate(self, prompt, *, think=False):
+        self.think_values.append(think)
+        return {"plan": "test", "sql": next(self.outputs)}
+
+
+def test_repair_loop(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT bogus FROM orders", "SELECT COUNT(*) AS n FROM orders"])
+    result = QueryAgent(model=model).ask("How many orders?", db)
+    assert result["status"] == "success"
+    assert result["rows"] == [[5]]
+    assert result["model_calls"] == 2
+    assert model.think_values == [False, True]
+
+
+def test_policy_block_does_not_repair(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT phone FROM customers"])
+    result = QueryAgent(model=model).ask("List phone numbers", db)
+    assert result["status"] == "blocked"
+    assert result["model_calls"] == 1

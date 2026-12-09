@@ -1,0 +1,3 @@
+"""QueryGuard: local policy-aware SQL analysis agent."""
+
+__version__ = "0.1.0"

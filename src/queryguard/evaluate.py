@@ -1,0 +1,69 @@
+"""Reproducible baseline versus bounded repair evaluation."""
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import time
+from pathlib import Path
+
+from .agent import QueryAgent
+from .core import Policy, execute, schema, validate_sql
+
+
+def normalized(rows: list[list]) -> list[tuple]:
+    return sorted([tuple(str(value) for value in row) for row in rows])
+
+
+def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool) -> dict:
+    # BIRD measures SQL quality on public benchmark data; demo policy is evaluated separately.
+    agent = QueryAgent(policy=Policy(sensitive_columns=(), detail_tables=(), max_rows=10000, timeout_seconds=10), max_repairs=2 if repair else 0)
+    records = []
+    for item in samples[:limit]:
+        db_id = item["db_id"]
+        path = db_root / db_id / f"{db_id}.sqlite"
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        start = time.monotonic()
+        try:
+            result = agent.ask(item["question"], path)
+            gold = validate_sql(item["SQL"], schema(path), Policy(sensitive_columns=(), detail_tables=(), allow_detail=True, timeout_seconds=10, max_rows=10000))
+            _, gold_rows, _ = execute(path, gold, Policy(timeout_seconds=10, max_rows=10000))
+            accurate = result.get("status") in ("success", "empty") and normalized(result.get("rows", [])) == normalized(gold_rows)
+            record = {"db_id": db_id, "status": result.get("status"), "accurate": accurate,
+                      "model_calls": result.get("model_calls", 0), "repaired": result.get("attempts", 0) > 1 and accurate}
+        except Exception as exc:
+            record = {"db_id": db_id, "status": "error", "accurate": False, "model_calls": 0, "repaired": False, "error": str(exc)}
+        record["latency_ms"] = round((time.monotonic() - start) * 1000, 2)
+        records.append(record)
+    n = len(records)
+    latencies = sorted(r["latency_ms"] for r in records)
+    percentile = lambda p: latencies[min(n - 1, int((n - 1) * p))] if n else None
+    return {"count": n, "execution_success_rate": sum(r["status"] in ("success", "empty") for r in records) / n if n else 0,
+            "execution_accuracy": sum(r["accurate"] for r in records) / n if n else 0,
+            "repair_success_rate": sum(r["repaired"] for r in records) / sum(r["model_calls"] > 1 for r in records) if any(r["model_calls"] > 1 for r in records) else None,
+            "average_model_calls": statistics.mean(r["model_calls"] for r in records) if n else 0,
+            "p50_latency_ms": percentile(.5), "p95_latency_ms": percentile(.95), "records": records}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--questions", type=Path, default=Path("data/bird/mini_dev_sqlite.json"))
+    parser.add_argument("--db-root", type=Path, default=Path("data/bird/dev_databases"))
+    parser.add_argument("--limit", type=int, default=100)
+    parser.add_argument("--db-ids", nargs="*", help="Select specific SQLite database IDs before applying limit")
+    parser.add_argument("--output", type=Path, default=Path("results/benchmark.json"))
+    args = parser.parse_args()
+    samples = json.loads(args.questions.read_text(encoding="utf-8"))
+    if args.db_ids:
+        samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
+    report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
+              "baseline": evaluate(samples, args.db_root, args.limit, repair=False),
+              "agent": evaluate(samples, args.db_root, args.limit, repair=True)}
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(json.dumps({key: {k: v for k, v in value.items() if k != "records"} for key, value in report.items() if isinstance(value, dict)}, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,38 @@
+import sqlite3
+
+import pytest
+
+from queryguard.core import Policy, PolicyError, execute, schema, validate_sql
+from queryguard.demo import create_demo
+
+
+@pytest.fixture
+def db(tmp_path):
+    return create_demo(tmp_path / "demo.sqlite")
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM orders", "SELECT * FROM orders; DROP TABLE orders",
+    "WITH x AS (DELETE FROM orders RETURNING *) SELECT * FROM x",
+    "SELECT phone FROM customers", "SELECT * FROM customers",
+    "SELECT name FROM customers", "PRAGMA table_info(orders)",
+    "SELECT MAX(phone) FROM customers", "SELECT COUNT(*) FROM customers WHERE email = 'x'",
+])
+def test_gateway_blocks(sql, db):
+    with pytest.raises(PolicyError):
+        validate_sql(sql, schema(db), Policy())
+
+
+def test_aggregate_and_read_only(db):
+    sql = validate_sql("SELECT region, COUNT(*) AS n FROM customers GROUP BY region", schema(db), Policy())
+    cols, rows, _ = execute(db, sql, Policy())
+    assert cols == ["region", "n"]
+    assert sorted(rows) == [["华东", 2], ["华北", 1], ["华南", 1]]
+
+
+def test_limit_and_database_immutable(db):
+    sql = validate_sql("SELECT id FROM orders", schema(db), Policy(max_rows=2))
+    _, rows, _ = execute(db, sql, Policy(max_rows=2))
+    assert len(rows) == 2
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 5
