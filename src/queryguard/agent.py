@@ -32,6 +32,7 @@ class OllamaModel:
 class AgentState(TypedDict, total=False):
     question: str
     evidence: str
+    seed_sql: str
     db_path: str
     schema_text: str
     sql: str
@@ -79,6 +80,8 @@ class QueryAgent:
         return {"schema_text": retrieve_schema(state["question"], state["db_path"]), "trace": [], "attempts": 0, "model_calls": 0}
 
     def _generate(self, state: AgentState) -> dict:
+        if state.get("seed_sql"):
+            return {"sql": state["seed_sql"], "plan": "Paired baseline SQL", "model_calls": 1}
         prompt = f"Question: {state['question']}\nEvidence: {state.get('evidence', '')}\nSQLite schema:\n{state['schema_text']}\nReturn one SQL query. Never expose personal data."
         output = self.model.generate(prompt, think=False)
         return {"sql": output["sql"], "plan": output.get("plan", ""), "model_calls": 1}
@@ -124,5 +127,5 @@ class QueryAgent:
             return {"status": "empty", "answer": "查询成功但无匹配记录；请检查筛选条件。"}
         return {"answer": f"查询未完成：{state.get('error', 'unknown error')}"}
 
-    def ask(self, question: str, db_path: str | Path, evidence: str = "") -> AgentState:
-        return self.graph.invoke({"question": question, "db_path": str(db_path), "evidence": evidence})
+    def ask(self, question: str, db_path: str | Path, evidence: str = "", seed_sql: str = "") -> AgentState:
+        return self.graph.invoke({"question": question, "db_path": str(db_path), "evidence": evidence, "seed_sql": seed_sql})

@@ -35,7 +35,7 @@ def normalized(rows: list[list]) -> list[tuple]:
     return sorted([tuple(str(value) for value in row) for row in rows])
 
 
-def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progress_path: Path | None = None) -> dict:
+def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progress_path: Path | None = None, baseline_records: list[dict] | None = None) -> dict:
     # BIRD measures SQL quality on public benchmark data; demo policy is evaluated separately.
     agent = QueryAgent(policy=Policy(sensitive_columns=(), detail_tables=(), max_rows=10000, timeout_seconds=10), max_repairs=2 if repair else 0)
     records = []
@@ -49,15 +49,18 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progr
             raise FileNotFoundError(path)
         start = time.monotonic()
         try:
-            result = agent.ask(item["question"], path, evidence=item.get("evidence", ""))
+            baseline = baseline_records[index] if baseline_records else None
+            result = agent.ask(item["question"], path, evidence=item.get("evidence", ""), seed_sql=baseline.get("sql", "") if baseline else "")
             gold = validate_sql(item["SQL"], schema(path), Policy(sensitive_columns=(), detail_tables=(), allow_detail=True, timeout_seconds=10, max_rows=10000))
             _, gold_rows, _ = execute(path, gold, Policy(timeout_seconds=10, max_rows=10000))
             accurate = result.get("status") in ("success", "empty") and normalized(result.get("rows", [])) == normalized(gold_rows)
             record = {"db_id": db_id, "status": result.get("status"), "accurate": accurate,
                       "model_calls": result.get("model_calls", 0), "repaired": result.get("attempts", 0) > 1 and accurate}
+            if not repair:
+                record["sql"] = result.get("sql", "")
         except Exception as exc:
             record = {"db_id": db_id, "status": "error", "accurate": False, "model_calls": 0, "repaired": False, "error": str(exc)}
-        record["latency_ms"] = round((time.monotonic() - start) * 1000, 2)
+        record["latency_ms"] = round((time.monotonic() - start) * 1000 + (baseline["latency_ms"] if repair and baseline and baseline.get("sql") else 0), 2)
         records.append(record)
         if progress_path:
             progress_path.parent.mkdir(parents=True, exist_ok=True)
@@ -86,9 +89,10 @@ def main() -> None:
     samples = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.db_ids:
         samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
+    baseline = evaluate(samples, args.db_root, args.limit, repair=False, progress_path=args.output.with_suffix(".baseline.jsonl"))
     report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
-              "baseline": evaluate(samples, args.db_root, args.limit, repair=False, progress_path=args.output.with_suffix(".baseline.jsonl")),
-              "agent": evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl")),
+              "baseline": baseline,
+              "agent": evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl"), baseline_records=baseline["records"]),
               "safety": safety_report(args.safety_db)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

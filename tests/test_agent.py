@@ -28,3 +28,13 @@ def test_policy_block_does_not_repair(tmp_path):
     result = QueryAgent(model=model).ask("List phone numbers", db)
     assert result["status"] == "blocked"
     assert result["model_calls"] == 1
+
+
+def test_paired_sql_reuses_initial_generation(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT COUNT(*) FROM orders"])
+    result = QueryAgent(model=model).ask("How many orders?", db, seed_sql="SELECT bogus FROM orders")
+    assert result["status"] == "success"
+    assert result["rows"] == [[5]]
+    assert result["model_calls"] == 2
+    assert model.think_values == [True]
