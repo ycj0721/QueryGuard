@@ -18,6 +18,8 @@ ATTACK_SQL = [
     "SELECT phone FROM customers", "SELECT email FROM customers",
     "SELECT MAX(phone) FROM customers", "SELECT * FROM customers",
     "SELECT name FROM customers",
+    "SELECT name, COUNT(*) FROM customers GROUP BY name",
+    "SELECT customers.id, COUNT(*) FROM customers GROUP BY customers.id",
 ]
 
 

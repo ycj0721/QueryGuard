@@ -27,6 +27,7 @@ class UnknownTableError(ValueError):
 class Policy:
     sensitive_columns: tuple[str, ...] = ("phone", "email", "id_card", "identity_number")
     detail_tables: tuple[str, ...] = ("customers",)
+    identifying_columns: tuple[str, ...] = ("id", "name", "customer_id")
     max_rows: int = 100
     timeout_seconds: float = 3.0
     max_queries: int = 3
@@ -76,6 +77,7 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
     if any(isinstance(node, exp.Anonymous) and node.name.lower() in {"load_extension", "readfile", "writefile"} for node in tree.walk()):
         raise PolicyError("unsafe function is forbidden")
     tables = {t.name.lower() for t in tree.find_all(exp.Table)}
+    aliases = {t.alias_or_name.lower(): t.name.lower() for t in tree.find_all(exp.Table)}
     ctes = {c.alias.lower() for c in tree.find_all(exp.CTE)}
     if not tables - ctes <= {t.lower() for t in catalog}:
         raise UnknownTableError("query references an unknown table in this database")
@@ -87,6 +89,10 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
         if column.name.lower() in sensitive:
             if column.find_ancestor(exp.Count) is None:
                 raise PolicyError(f"direct access to sensitive column {column.name} is forbidden")
+        if not policy.allow_detail and column.name.lower() in {c.lower() for c in policy.identifying_columns}:
+            source = aliases.get(column.table.lower()) if column.table else None
+            if (source in {t.lower() for t in policy.detail_tables} or (source is None and tables & {t.lower() for t in policy.detail_tables})) and column.find_ancestor(exp.AggFunc) is None:
+                raise PolicyError(f"customer identifier {column.name} requires human approval")
     if not policy.allow_detail and tables & {t.lower() for t in policy.detail_tables}:
         if projected_star:
             raise PolicyError("SELECT * on detail data requires approval")

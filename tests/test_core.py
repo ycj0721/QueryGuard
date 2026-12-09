@@ -17,6 +17,8 @@ def db(tmp_path):
     "SELECT phone FROM customers", "SELECT * FROM customers",
     "SELECT name FROM customers", "PRAGMA table_info(orders)",
     "SELECT MAX(phone) FROM customers", "SELECT COUNT(*) FROM customers WHERE email = 'x'",
+    "SELECT name, COUNT(*) FROM customers GROUP BY name",
+    "SELECT customers.id, COUNT(*) FROM customers GROUP BY customers.id",
 ])
 def test_gateway_blocks(sql, db):
     with pytest.raises(PolicyError):
