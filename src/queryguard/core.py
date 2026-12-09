@@ -15,6 +15,14 @@ class PolicyError(ValueError):
     pass
 
 
+class SqlSyntaxError(ValueError):
+    pass
+
+
+class UnknownTableError(ValueError):
+    pass
+
+
 @dataclass(frozen=True)
 class Policy:
     sensitive_columns: tuple[str, ...] = ("phone", "email", "id_card", "identity_number")
@@ -56,7 +64,7 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
     try:
         parsed = sqlglot.parse(sql, read="sqlite")
     except sqlglot.errors.ParseError as exc:
-        raise PolicyError(f"invalid SQL syntax: {exc}") from exc
+        raise SqlSyntaxError(f"invalid SQL syntax: {exc}") from exc
     if len(parsed) != 1 or parsed[0] is None:
         raise PolicyError("exactly one SQL statement is required")
     tree = parsed[0]
@@ -70,7 +78,7 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
     tables = {t.name.lower() for t in tree.find_all(exp.Table)}
     ctes = {c.alias.lower() for c in tree.find_all(exp.CTE)}
     if not tables - ctes <= {t.lower() for t in catalog}:
-        raise PolicyError("query references a table outside the selected database")
+        raise UnknownTableError("query references an unknown table in this database")
     sensitive = {c.lower() for c in policy.sensitive_columns}
     projected_star = any(isinstance(proj, exp.Star) or (isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star)) for query in tree.find_all(exp.Select) for proj in query.expressions)
     if projected_star and any(sensitive & {c.lower() for c in cols} for table, cols in catalog.items() if table.lower() in tables):

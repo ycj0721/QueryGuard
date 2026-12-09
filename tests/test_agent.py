@@ -68,3 +68,21 @@ def test_repair_stops_after_two_attempts(tmp_path):
     assert result["status"] == "error"
     assert result["attempts"] == 3
     assert result["model_calls"] == 3
+
+
+def test_unknown_table_is_repairable(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT COUNT(*) FROM orders"])
+    result = QueryAgent(model=model).ask("How many orders?", db, seed_sql="SELECT * FROM hallucinated_table")
+    assert result["status"] == "success"
+    assert result["rows"] == [[5]]
+    assert result["trace"][0]["status"] == "join_error"
+
+
+def test_syntax_error_is_repairable(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT COUNT(*) FROM orders"])
+    result = QueryAgent(model=model).ask("How many orders?", db, seed_sql="SELECT FROM orders")
+    assert result["status"] == "success"
+    assert result["rows"] == [[5]]
+    assert result["trace"][0]["status"] == "syntax_error"

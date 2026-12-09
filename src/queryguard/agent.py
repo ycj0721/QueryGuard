@@ -10,7 +10,7 @@ from typing import TypedDict
 import requests
 from langgraph.graph import END, StateGraph
 
-from .core import Policy, PolicyError, classify_error, execute, retrieve_schema, schema, validate_sql
+from .core import Policy, PolicyError, SqlSyntaxError, UnknownTableError, classify_error, execute, retrieve_schema, schema, validate_sql
 
 
 class OllamaModel:
@@ -113,6 +113,10 @@ class QueryAgent:
                 event["status"] = "empty_result"
                 return {"columns": columns, "rows": rows, "error": "empty result", "error_type": "empty_result", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
             return {"columns": columns, "rows": rows, "error": "", "error_type": "", "status": "success", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
+        except (SqlSyntaxError, UnknownTableError) as exc:
+            kind = "syntax_error" if isinstance(exc, SqlSyntaxError) else "join_error"
+            event.update({"status": kind, "error": str(exc)})
+            return {"status": "error", "error": str(exc), "error_type": kind, "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
         except PolicyError as exc:
             event.update({"status": "blocked", "error": str(exc)})
             return {"status": "blocked", "error": str(exc), "error_type": "policy", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
