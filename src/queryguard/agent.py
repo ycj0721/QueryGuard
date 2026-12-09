@@ -19,12 +19,26 @@ class OllamaModel:
         self.model = model or os.getenv("OLLAMA_MODEL", "qwen3:4b")
 
     def generate(self, prompt: str, *, think: bool = False) -> dict:
+        if think:
+            try:
+                result = self._request(prompt, think=True)
+                result["_calls"] = 1
+                return result
+            except (requests.RequestException, ValueError, KeyError):
+                result = self._request(prompt, think=False)
+                result["_calls"] = 2
+                return result
+        result = self._request(prompt, think=False)
+        result["_calls"] = 1
+        return result
+
+    def _request(self, prompt: str, *, think: bool) -> dict:
         response = requests.post(f"{self.url}/api/chat", json={
             "model": self.model, "stream": False, "think": think,
             "format": {"type": "object", "properties": {"sql": {"type": "string"}, "plan": {"type": "string"}}, "required": ["sql", "plan"]},
             "messages": [{"role": "system", "content": "You generate one read-only SQLite query. Return JSON with plan and sql. No markdown."}, {"role": "user", "content": prompt}],
-            "options": {"temperature": 0},
-        }, timeout=120)
+            "options": {"temperature": 0, "num_predict": 512 if think else 2048},
+        }, timeout=90 if think else 120)
         response.raise_for_status()
         return json.loads(response.json()["message"]["content"])
 
@@ -62,6 +76,7 @@ class QueryAgent:
         self.model = model or OllamaModel()
         self.policy = policy or Policy()
         self.max_repairs = min(max_repairs, self.policy.max_queries - 1)
+        self.repair_think = os.getenv("QUERYGUARD_REPAIR_THINK", "1").lower() not in {"0", "false", "no"}
         graph = StateGraph(AgentState)
         graph.add_node("retrieve", self._retrieve)
         graph.add_node("generate", self._generate)
@@ -114,8 +129,8 @@ class QueryAgent:
     def _repair(self, state: AgentState) -> dict:
         hint = REPAIR_HINTS[state["error_type"]]
         prompt = f"Question: {state['question']}\nEvidence: {state.get('evidence', '')}\nSchema:\n{state['schema_text']}\nPrevious SQL: {state['sql']}\nError class: {state['error_type']}\n{hint}\nDatabase feedback: {state['error']}"
-        output = self.model.generate(prompt, think=True)
-        return {"sql": output["sql"], "plan": output.get("plan", ""), "model_calls": state["model_calls"] + 1,
+        output = self.model.generate(prompt, think=self.repair_think)
+        return {"sql": output["sql"], "plan": output.get("plan", ""), "model_calls": state["model_calls"] + output.get("_calls", 1),
                 "trace": state["trace"] + [{"step": "repair", "reason": state["error_type"], "hint": hint}]}
 
     def _verify(self, state: AgentState) -> dict:

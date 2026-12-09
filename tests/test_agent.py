@@ -38,3 +38,24 @@ def test_paired_sql_reuses_initial_generation(tmp_path):
     assert result["rows"] == [[5]]
     assert result["model_calls"] == 2
     assert model.think_values == [True]
+
+
+def test_repair_counts_model_fallback(tmp_path):
+    db = create_demo(tmp_path / "demo.sqlite")
+
+    class FallbackModel:
+        def generate(self, prompt, *, think=False):
+            return {"plan": "fixed", "sql": "SELECT COUNT(*) FROM orders", "_calls": 2}
+
+    result = QueryAgent(model=FallbackModel()).ask("How many orders?", db, seed_sql="SELECT bogus FROM orders")
+    assert result["status"] == "success"
+    assert result["model_calls"] == 3
+
+
+def test_cpu_repair_mode_can_disable_thinking(tmp_path, monkeypatch):
+    monkeypatch.setenv("QUERYGUARD_REPAIR_THINK", "0")
+    db = create_demo(tmp_path / "demo.sqlite")
+    model = FakeModel(["SELECT COUNT(*) FROM orders"])
+    result = QueryAgent(model=model).ask("How many orders?", db, seed_sql="SELECT bogus FROM orders")
+    assert result["status"] == "success"
+    assert model.think_values == [False]

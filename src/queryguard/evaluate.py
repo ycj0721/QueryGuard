@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics
 import time
 from pathlib import Path
@@ -59,7 +60,9 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progr
             if not repair:
                 record["sql"] = result.get("sql", "")
         except Exception as exc:
-            record = {"db_id": db_id, "status": "error", "accurate": False, "model_calls": 0, "repaired": False, "error": str(exc)}
+            record = {"db_id": db_id, "status": "error", "accurate": False,
+                      "model_calls": 2 if repair and baseline and baseline.get("sql") else 1,
+                      "repaired": False, "error": str(exc)}
         record["latency_ms"] = round((time.monotonic() - start) * 1000 + (baseline["latency_ms"] if repair and baseline and baseline.get("sql") else 0), 2)
         records.append(record)
         if progress_path:
@@ -85,12 +88,16 @@ def main() -> None:
     parser.add_argument("--db-ids", nargs="*", help="Select specific SQLite database IDs before applying limit")
     parser.add_argument("--output", type=Path, default=Path("results/benchmark.json"))
     parser.add_argument("--safety-db", type=Path, default=Path("data/demo.sqlite"))
+    parser.add_argument("--repair-think", choices=["on", "off"], default="on")
     args = parser.parse_args()
+    os.environ["QUERYGUARD_REPAIR_THINK"] = "1" if args.repair_think == "on" else "0"
     samples = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.db_ids:
         samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
     baseline = evaluate(samples, args.db_root, args.limit, repair=False, progress_path=args.output.with_suffix(".baseline.jsonl"))
     report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
+              "model": os.getenv("OLLAMA_MODEL", "qwen3:4b"),
+              "repair_think": os.getenv("QUERYGUARD_REPAIR_THINK", "1"),
               "baseline": baseline,
               "agent": evaluate(samples, args.db_root, args.limit, repair=True, progress_path=args.output.with_suffix(".agent.jsonl"), baseline_records=baseline["records"]),
               "safety": safety_report(args.safety_db)}
