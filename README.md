@@ -15,6 +15,8 @@ uvicorn queryguard.api:app --reload
 
 访问 `http://127.0.0.1:8000/docs`，或者在另一终端运行 `streamlit run src/queryguard/ui.py`。示例问题：`各区域的已支付销售额是多少？`。本机已有 Ollama 模型时无需重复下载。
 
+Docker 使用 `docker compose up --build` 启动 API 与独立 Ollama 容器。首次运行还需执行 `docker compose exec ollama ollama pull qwen3:4b`；容器中的模型与宿主机模型分开存储。Streamlit 界面上的客户明细确认仅用于本地演示，API 仍按默认策略拒绝明细。
+
 ## 安全边界
 
 SQLGlot 解析整条 SQL，只允许单条查询；拒绝写入、管理命令和未授权表。默认禁止直接读取 `phone`、`email`、`id_card` 等敏感列，客户明细须人工确认；数据库使用 SQLite 只读连接、`query_only`、执行超时与返回行数上限。策略拒绝不会进入修复循环。此工程是演示级策略网关，实际生产还需身份认证、数据库权限隔离和审计存储。
@@ -25,10 +27,10 @@ SQLGlot 解析整条 SQL，只允许单条查询；拒绝写入、管理命令�
 
 官方 [Mini-Dev 仓库](https://github.com/bird-bench/mini_dev) 指向 [Hugging Face 数据发布页](https://huggingface.co/datasets/birdsql/bird_mini_dev) 作为当前标准版本。数据库和题目应下载至 `data/bird/`（被 Git 忽略，避免把大型第三方数据推入仓库）。题目路径为 `data/bird/mini_dev_sqlite.json`，数据库路径为 `data/bird/dev_databases/<db_id>/<db_id>.sqlite`。当前脚本接受原版题目 JSON 中的 `db_id`、`question`、`SQL` 字段。
 
-运行 `python -m queryguard.download_bird` 下载 2026 版 SQLite 题目；网络受限时可通过 `--url` 指定可信镜像。运行 `python -m queryguard.download_databases` 下载约 801 MB 的[BIRD 官方数据库包](https://github.com/bird-bench/mini_dev/blob/main/llm/mini_dev_data/README.md)，仅解压默认的 `thrombosis_prediction` 与 `card_games` 两库（共 155 题）。旧版数据库与新版题目可能不完全匹配，正式成绩须核对数据版本。
+运行 `python -m queryguard.download_bird` 下载 2026 版 SQLite 题目；网络受限时可通过 `--url` 指定可信镜像。运行 `python -m queryguard.range_databases` 从约 801 MB 的[BIRD 官方数据库包](https://github.com/bird-bench/mini_dev/blob/main/llm/mini_dev_data/README.md)按需提取 `thrombosis_prediction` 与 `toxicology` 两库（共 118 题）；如果服务器不支持分段请求，可运行 `python -m queryguard.download_databases --db-ids thrombosis_prediction toxicology` 下载完整压缩包后提取。旧版数据库与新版题目可能不完全匹配，正式成绩须核对数据版本。
 
 ```powershell
-queryguard-eval --limit 100 --db-ids thrombosis_prediction card_games --questions data/bird/mini_dev_sqlite.json --db-root data/bird/dev_databases
+queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --questions data/bird/mini_dev_sqlite.json --db-root data/bird/dev_databases
 pytest -q
 ```
 
