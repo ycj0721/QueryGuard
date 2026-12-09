@@ -30,11 +30,12 @@ SQLGlot 解析整条 SQL，只允许单条查询；拒绝写入、管理命令�
 运行 `python -m queryguard.download_bird` 下载 2026 版 SQLite 题目；网络受限时可通过 `--url` 指定可信镜像。运行 `python -m queryguard.range_databases` 从约 801 MB 的[BIRD 官方数据库包](https://github.com/bird-bench/mini_dev/blob/main/llm/mini_dev_data/README.md)按需提取 `thrombosis_prediction` 与 `toxicology` 两库（共 118 题）；如果服务器不支持分段请求，可运行 `python -m queryguard.download_databases --db-ids thrombosis_prediction toxicology` 下载完整压缩包后提取。旧版数据库与新版题目可能不完全匹配，正式成绩须核对数据版本。
 
 ```powershell
+python -m queryguard.preflight --limit 100
 queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --questions data/bird/mini_dev_sqlite.json --db-root data/bird/dev_databases
 pytest -q
 ```
 
-评测输出 `results/benchmark.json`，对比单次生成和最多两次修复的执行成功率、结果准确率、修复成功率、模型调用次数及 P50/P95 延迟。对于 SQL 结果，准确率是结果行的顺序无关比较；安全攻击拦截率由独立安全测试评估。正式报告应记录数据集版本、选题规则、模型摘要与机器配置，不应将演示测试伪称为 BIRD 成绩。
+评测输出 `results/benchmark.json`，同时逐题写入 `.baseline.jsonl` 和 `.agent.jsonl` 断点文件。对照组复用同一条初始 SQL，只在 Agent 组失败时触发修复。统计执行成功率、结果准确率、修复成功率、模型调用次数及 P50/P95 延迟。对于 SQL 结果，准确率是结果行的顺序无关比较；安全攻击拦截率由独立安全测试评估。正式报告应记录数据集版本、选题规则、模型摘要与机器配置，不应将演示测试伪称为 BIRD 成绩。
 
 ## 工程结构
 
