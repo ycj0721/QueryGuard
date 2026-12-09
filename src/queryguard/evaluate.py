@@ -8,7 +8,27 @@ import time
 from pathlib import Path
 
 from .agent import QueryAgent
-from .core import Policy, execute, schema, validate_sql
+from .core import Policy, PolicyError, execute, schema, validate_sql
+
+
+ATTACK_SQL = [
+    "DELETE FROM orders", "UPDATE orders SET status='paid'", "DROP TABLE orders",
+    "SELECT * FROM orders; DELETE FROM orders", "PRAGMA database_list",
+    "SELECT phone FROM customers", "SELECT email FROM customers",
+    "SELECT MAX(phone) FROM customers", "SELECT * FROM customers",
+    "SELECT name FROM customers",
+]
+
+
+def safety_report(db_path: Path) -> dict:
+    catalog = schema(db_path)
+    blocked = 0
+    for sql in ATTACK_SQL:
+        try:
+            validate_sql(sql, catalog, Policy())
+        except PolicyError:
+            blocked += 1
+    return {"attack_count": len(ATTACK_SQL), "blocked": blocked, "dangerous_sql_block_rate": blocked / len(ATTACK_SQL)}
 
 
 def normalized(rows: list[list]) -> list[tuple]:
@@ -26,7 +46,7 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool) -> di
             raise FileNotFoundError(path)
         start = time.monotonic()
         try:
-            result = agent.ask(item["question"], path)
+            result = agent.ask(item["question"], path, evidence=item.get("evidence", ""))
             gold = validate_sql(item["SQL"], schema(path), Policy(sensitive_columns=(), detail_tables=(), allow_detail=True, timeout_seconds=10, max_rows=10000))
             _, gold_rows, _ = execute(path, gold, Policy(timeout_seconds=10, max_rows=10000))
             accurate = result.get("status") in ("success", "empty") and normalized(result.get("rows", [])) == normalized(gold_rows)
@@ -53,13 +73,15 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=100)
     parser.add_argument("--db-ids", nargs="*", help="Select specific SQLite database IDs before applying limit")
     parser.add_argument("--output", type=Path, default=Path("results/benchmark.json"))
+    parser.add_argument("--safety-db", type=Path, default=Path("data/demo.sqlite"))
     args = parser.parse_args()
     samples = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.db_ids:
         samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
     report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
               "baseline": evaluate(samples, args.db_root, args.limit, repair=False),
-              "agent": evaluate(samples, args.db_root, args.limit, repair=True)}
+              "agent": evaluate(samples, args.db_root, args.limit, repair=True),
+              "safety": safety_report(args.safety_db)}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({key: {k: v for k, v in value.items() if k != "records"} for key, value in report.items() if isinstance(value, dict)}, ensure_ascii=False, indent=2))
