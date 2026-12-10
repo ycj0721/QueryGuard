@@ -14,6 +14,7 @@ app = FastAPI(title="QueryGuard", version="0.1.0")
 
 class Question(BaseModel):
     question: str
+    semantic_review: bool = False
 
 
 @app.get("/health")
@@ -29,7 +30,7 @@ def query(payload: Question) -> dict:
     if not payload.question.strip():
         raise HTTPException(400, "Question cannot be empty")
     try:
-        result = QueryAgent().ask(payload.question, db_path)
-        return {k: result.get(k) for k in ("status", "answer", "plan", "sql", "columns", "rows", "trace", "model_calls")}
+        result = QueryAgent(semantic_review=payload.semantic_review).ask(payload.question, db_path)
+        return {k: result.get(k) for k in ("status", "answer", "plan", "sql", "columns", "rows", "truncated", "verification", "trace", "model_calls")}
     except Exception as exc:
         raise HTTPException(503, f"Local model or database unavailable: {exc}") from exc

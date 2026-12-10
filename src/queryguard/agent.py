@@ -53,6 +53,7 @@ class AgentState(TypedDict, total=False):
     plan: str
     columns: list[str]
     rows: list[list]
+    truncated: bool
     error: str
     error_type: str
     attempts: int
@@ -60,6 +61,7 @@ class AgentState(TypedDict, total=False):
     status: str
     trace: list[dict]
     answer: str
+    verification: dict
 
 
 REPAIR_HINTS = {
@@ -72,11 +74,12 @@ REPAIR_HINTS = {
 
 
 class QueryAgent:
-    def __init__(self, model=None, policy: Policy | None = None, max_repairs: int = 2):
+    def __init__(self, model=None, policy: Policy | None = None, max_repairs: int = 2, semantic_review: bool = False):
         self.model = model or OllamaModel()
         self.policy = policy or Policy()
         self.max_repairs = min(max_repairs, self.policy.max_queries - 1)
         self.repair_think = os.getenv("QUERYGUARD_REPAIR_THINK", "1").lower() not in {"0", "false", "no"}
+        self.semantic_review = semantic_review
         graph = StateGraph(AgentState)
         graph.add_node("retrieve", self._retrieve)
         graph.add_node("generate", self._generate)
@@ -107,12 +110,12 @@ class QueryAgent:
         event = {"step": "execute", "sql": sql, "attempt": state["attempts"] + 1}
         try:
             safe_sql = validate_sql(sql, schema(state["db_path"]), self.policy)
-            columns, rows, elapsed = execute(state["db_path"], safe_sql, self.policy)
-            event.update({"status": "ok", "rows": len(rows), "latency_ms": round(elapsed * 1000, 2)})
-            if not rows:
+            result = execute(state["db_path"], safe_sql, self.policy)
+            event.update({"status": "ok", "rows": len(result.rows), "truncated": result.truncated, "latency_ms": round(result.elapsed_seconds * 1000, 2)})
+            if not result.rows:
                 event["status"] = "empty_result"
-                return {"columns": columns, "rows": rows, "error": "empty result", "error_type": "empty_result", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
-            return {"columns": columns, "rows": rows, "error": "", "error_type": "", "status": "success", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
+                return {"columns": result.columns, "rows": result.rows, "truncated": False, "error": "empty result", "error_type": "empty_result", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
+            return {"columns": result.columns, "rows": result.rows, "truncated": result.truncated, "error": "", "error_type": "", "status": "success", "attempts": state["attempts"] + 1, "trace": state["trace"] + [event]}
         except (SqlSyntaxError, UnknownTableError) as exc:
             kind = "syntax_error" if isinstance(exc, SqlSyntaxError) else "join_error"
             event.update({"status": kind, "error": str(exc)})
@@ -140,11 +143,40 @@ class QueryAgent:
     def _verify(self, state: AgentState) -> dict:
         if state.get("status") == "success":
             preview = state["rows"][:3]
-            answer = f"查询返回 {len(state['rows'])} 行。字段：{', '.join(state['columns'])}。样例：{preview}。请结合 SQL 和完整表格核对业务结论。"
-            return {"answer": answer}
+            scope = "至少" if state.get("truncated") else ""
+            suffix = "结果已达到行数上限，表格并非完整结果。" if state.get("truncated") else ""
+            answer = f"查询返回{scope} {len(state['rows'])} 行。字段：{', '.join(state['columns'])}。样例：{preview}。{suffix}请结合 SQL 和表格核对业务结论。"
+            verification = {"execution_valid": True, "complete_result": not state.get("truncated", False), "semantic_verified": False}
+            if not self.semantic_review or state.get("truncated") or state["attempts"] >= self.policy.max_queries:
+                return {"answer": answer, "verification": verification}
+            prompt = f"Independently solve this SQLite question. Do not inspect or copy a prior SQL query.\nQuestion: {state['question']}\nEvidence: {state.get('evidence', '')}\nSchema:\n{state['schema_text']}\nReturn one SELECT query in JSON."
+            trace = list(state["trace"])
+            try:
+                alternative = self.model.generate(prompt, think=False)
+                safe_sql = validate_sql(alternative["sql"], schema(state["db_path"]), self.policy)
+                if safe_sql == validate_sql(state["sql"], schema(state["db_path"]), self.policy):
+                    verification.update({"consistency_checked": False, "warning": "复核生成了相同 SQL，未获得独立证据。"})
+                    trace.append({"step": "consistency_review", "status": "identical_sql"})
+                else:
+                    check = execute(state["db_path"], safe_sql, self.policy)
+                    if check.truncated:
+                        verification.update({"consistency_checked": False, "warning": "复核结果被截断，无法比较。"})
+                        trace.append({"step": "consistency_review", "status": "truncated"})
+                    else:
+                        same = len(check.columns) == len(state["columns"]) and sorted(map(repr, state["rows"])) == sorted(map(repr, check.rows))
+                        verification.update({"consistency_checked": True, "consistent": same})
+                        trace.append({"step": "consistency_review", "status": "consistent" if same else "conflict", "sql": safe_sql})
+                        if not same:
+                            verification["warning"] = "独立查询返回不同结果，需要人工核对。"
+            except Exception as exc:
+                verification.update({"consistency_checked": False, "warning": f"复核未完成：{exc}"})
+                trace.append({"step": "consistency_review", "status": "error", "error": str(exc)})
+            if verification.get("warning"):
+                answer += " " + verification["warning"]
+            return {"answer": answer, "verification": verification, "trace": trace, "model_calls": state["model_calls"] + 1}
         if state.get("error_type") == "empty_result":
-            return {"status": "empty", "answer": "查询成功但无匹配记录；请检查筛选条件。"}
-        return {"answer": f"查询未完成：{state.get('error', 'unknown error')}"}
+            return {"status": "empty", "answer": "查询成功但无匹配记录；请检查筛选条件。", "verification": {"execution_valid": True, "complete_result": True, "semantic_verified": False}}
+        return {"answer": f"查询未完成：{state.get('error', 'unknown error')}", "verification": {"execution_valid": False, "complete_result": False, "semantic_verified": False}}
 
     def ask(self, question: str, db_path: str | Path, evidence: str = "", seed_sql: str = "") -> AgentState:
         return self.graph.invoke({"question": question, "db_path": str(db_path), "evidence": evidence, "seed_sql": seed_sql})

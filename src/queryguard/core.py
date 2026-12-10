@@ -34,6 +34,14 @@ class Policy:
     allow_detail: bool = False
 
 
+@dataclass(frozen=True)
+class QueryResult:
+    columns: list[str]
+    rows: list[list]
+    elapsed_seconds: float
+    truncated: bool
+
+
 def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
@@ -101,7 +109,7 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
     return tree.sql(dialect="sqlite")
 
 
-def execute(db_path: str | Path, sql: str, policy: Policy) -> tuple[list[str], list[list], float]:
+def execute(db_path: str | Path, sql: str, policy: Policy) -> QueryResult:
     started = time.monotonic()
     uri = Path(db_path).resolve().as_uri() + "?mode=ro&immutable=1"
     conn = sqlite3.connect(uri, uri=True)
@@ -109,10 +117,9 @@ def execute(db_path: str | Path, sql: str, policy: Policy) -> tuple[list[str], l
         conn.execute("PRAGMA query_only=ON")
         conn.set_progress_handler(lambda: 1 if time.monotonic() - started > policy.timeout_seconds else 0, 1000)
         cursor = conn.execute(sql)
-        rows = [list(row) for row in cursor.fetchmany(policy.max_rows + 1)]
-        if len(rows) > policy.max_rows:
-            rows = rows[:policy.max_rows]
-        return [d[0] for d in cursor.description or []], rows, time.monotonic() - started
+        fetched = [list(row) for row in cursor.fetchmany(policy.max_rows + 1)]
+        truncated = len(fetched) > policy.max_rows
+        return QueryResult([d[0] for d in cursor.description or []], fetched[:policy.max_rows], time.monotonic() - started, truncated)
     finally:
         conn.close()
 

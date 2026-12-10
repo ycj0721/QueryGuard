@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import statistics
@@ -38,6 +39,28 @@ def normalized(rows: list[list]) -> list[tuple]:
     return sorted([tuple(str(value) for value in row) for row in rows])
 
 
+def file_digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_manifest(output: Path, settings: dict) -> None:
+    manifest_path = output.with_suffix(".meta.json")
+    checkpoints = [output.with_suffix(".baseline.jsonl"), output.with_suffix(".agent.jsonl")]
+    if manifest_path.is_file():
+        previous = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if previous != settings:
+            raise ValueError(f"Checkpoint configuration changed: {manifest_path}. Use a new --output stem.")
+        return
+    if any(path.is_file() for path in checkpoints):
+        raise ValueError(f"Checkpoint has no manifest: {manifest_path}. Use a new --output stem.")
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(settings, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progress_path: Path | None = None, baseline_records: list[dict] | None = None) -> dict:
     # BIRD measures SQL quality on public benchmark data; demo policy is evaluated separately.
     agent = QueryAgent(policy=Policy(sensitive_columns=(), detail_tables=(), max_rows=10000, timeout_seconds=10), max_repairs=2 if repair else 0)
@@ -55,16 +78,18 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progr
             baseline = baseline_records[index] if baseline_records else None
             result = agent.ask(item["question"], path, evidence=item.get("evidence", ""), seed_sql=baseline.get("sql", "") if baseline else "")
             gold = validate_sql(item["SQL"], schema(path), Policy(sensitive_columns=(), detail_tables=(), allow_detail=True, timeout_seconds=10, max_rows=10000))
-            _, gold_rows, _ = execute(path, gold, Policy(timeout_seconds=10, max_rows=10000))
-            accurate = result.get("status") in ("success", "empty") and normalized(result.get("rows", [])) == normalized(gold_rows)
+            gold_result = execute(path, gold, Policy(timeout_seconds=10, max_rows=10000))
+            evaluable = not (result.get("truncated", False) or gold_result.truncated)
+            accurate = evaluable and result.get("status") in ("success", "empty") and normalized(result.get("rows", [])) == normalized(gold_result.rows)
             record = {"db_id": db_id, "status": result.get("status"), "accurate": accurate,
+                      "accuracy_evaluable": evaluable, "truncated": result.get("truncated", False),
                       "model_calls": result.get("model_calls", 0), "repaired": result.get("attempts", 0) > 1 and accurate}
             if not repair:
                 record["sql"] = result.get("sql", "")
         except Exception as exc:
             record = {"db_id": db_id, "status": "error", "accurate": False,
                       "model_calls": 2 if repair and baseline and baseline.get("sql") else 1,
-                      "repaired": False, "error": str(exc)}
+                      "repaired": False, "accuracy_evaluable": True, "truncated": False, "error": str(exc)}
         record["latency_ms"] = round((time.monotonic() - start) * 1000 + (baseline["latency_ms"] if repair and baseline and baseline.get("sql") else 0), 2)
         records.append(record)
         if progress_path:
@@ -77,6 +102,8 @@ def evaluate(samples: list[dict], db_root: Path, limit: int, repair: bool, progr
     percentile = lambda p: latencies[min(n - 1, int((n - 1) * p))] if n else None
     return {"count": n, "execution_success_rate": sum(r["status"] in ("success", "empty") for r in records) / n if n else 0,
             "execution_accuracy": sum(r["accurate"] for r in records) / n if n else 0,
+            "truncated_count": sum(r.get("truncated", False) for r in records),
+            "accuracy_not_evaluable_count": sum(not r.get("accuracy_evaluable", True) for r in records),
             "repair_success_rate": sum(r["repaired"] for r in records) / sum(r["model_calls"] > 1 for r in records) if any(r["model_calls"] > 1 for r in records) else None,
             "average_model_calls": statistics.mean(r["model_calls"] for r in records) if n else 0,
             "p50_latency_ms": percentile(.5), "p95_latency_ms": percentile(.95), "records": records}
@@ -97,6 +124,14 @@ def main() -> None:
     samples = json.loads(args.questions.read_text(encoding="utf-8"))
     if args.db_ids:
         samples = [sample for sample in samples if sample["db_id"] in set(args.db_ids)]
+    selected_ids = sorted({sample["db_id"] for sample in samples[:args.limit]})
+    package_dir = Path(__file__).resolve().parent
+    settings = {"questions_sha256": file_digest(args.questions),
+                "database_sha256": {db_id: file_digest(args.db_root / db_id / f"{db_id}.sqlite") for db_id in selected_ids},
+                "code_sha256": {name: file_digest(package_dir / name) for name in ("agent.py", "core.py", "evaluate.py")},
+                "db_ids": args.db_ids, "limit": args.limit,
+                "model": os.getenv("OLLAMA_MODEL", "qwen3:4b"), "repair_think": args.repair_think}
+    ensure_manifest(args.output, settings)
     baseline = evaluate(samples, args.db_root, args.limit, repair=False, progress_path=args.output.with_suffix(".baseline.jsonl"))
     report = {"dataset": str(args.questions), "db_root": str(args.db_root), "limit": args.limit,
               "model": os.getenv("OLLAMA_MODEL", "qwen3:4b"),

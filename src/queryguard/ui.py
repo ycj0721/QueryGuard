@@ -43,17 +43,20 @@ else:
     db_path = Path(os.getenv("QUERYGUARD_DB", "data/demo.sqlite"))
     question = st.text_input("提出一个业务问题", "各区域的已支付销售额是多少？")
     allow_detail = st.checkbox("我已确认本次查询需要客户明细（仍禁止直接读取手机号、邮箱等敏感字段）")
+    semantic_review = st.checkbox("追加独立 SQL 一致性复核（更慢）")
     if st.button("运行分析", type="primary"):
         if not db_path.is_file():
             st.error("请先运行 queryguard-demo 创建演示数据库。")
         else:
             with st.spinner("正在生成并检查 SQL..."):
                 try:
-                    result = QueryAgent(policy=Policy(allow_detail=allow_detail)).ask(question, db_path)
+                    result = QueryAgent(policy=Policy(allow_detail=allow_detail), semantic_review=semantic_review).ask(question, db_path)
                 except Exception as exc:
                     st.error(f"本地模型连接失败：{exc}")
                 else:
                     st.write(result["answer"])
+                    if result.get("truncated"):
+                        st.warning("仅显示前若干行；当前表格不是完整查询结果。")
                     st.code(result["sql"], language="sql")
                     if result.get("rows"):
                         frame = pd.DataFrame(result["rows"], columns=result["columns"])
@@ -62,3 +65,4 @@ else:
                             st.bar_chart(frame.set_index(frame.columns[0]))
                     with st.expander("调用轨迹"):
                         st.json(result["trace"])
+                        st.json(result.get("verification", {}))

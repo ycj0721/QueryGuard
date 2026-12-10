@@ -17,13 +17,15 @@ uvicorn queryguard.api:app --reload
 
 Streamlit 左侧可切换到“评测面板”，直接读取 `results/bird_routing_100.json` 展示基线与 Agent 指标。
 
+分析页可勾选“追加独立 SQL 一致性复核”，API 可传 `semantic_review: true`。复核 SQL 仍需通过相同安全网关；两条查询结果冲突时提示人工核对，生成相同 SQL 时不视为独立证据。该功能增加本地模型调用时间，默认关闭；结果一致也不能证明业务语义正确。
+
 Docker 使用 `docker compose up --build` 启动 API 与独立 Ollama 容器。首次运行还需执行 `docker compose exec ollama ollama pull qwen3:4b`；容器中的模型与宿主机模型分开存储。Streamlit 界面上的客户明细确认仅用于本地演示，API 仍按默认策略拒绝明细。
 
 ## 安全边界
 
 SQLGlot 解析整条 SQL，只允许单条查询；拒绝写入、管理命令和未授权表。默认禁止直接读取 `phone`、`email`、`id_card` 等敏感列，客户明细须人工确认；数据库使用 SQLite 只读连接、`query_only`、执行超时与返回行数上限。策略拒绝不会进入修复循环。此工程是演示级策略网关，实际生产还需身份认证、数据库权限隔离和审计存储。
 
-错误按语法、字段、表连接、空结果、超时分流，最多两次修复。初次生成关闭 Qwen 思考模式，修复先尝试思考模式；若本机 CPU 推理超时或没有返回有效 JSON，则自动回退到非思考模式，额外调用也计入模型调用次数。返回 SQL、结果及调用轨迹。结果解释目前采用确定性摘要，避免凭空编造业务结论。
+错误按语法、字段、表连接、空结果、超时分流，最多两次修复。初次生成关闭 Qwen 思考模式，修复先尝试思考模式；若本机 CPU 推理超时或没有返回有效 JSON，则自动回退到非思考模式，额外调用也计入模型调用次数。返回 SQL、结果及调用轨迹。达到行数上限会明确标注截断，结果解释采用确定性摘要，避免凭空编造业务结论。
 
 在 CPU 上做大批量实验时，可用 `queryguard-eval --repair-think off ...` 关闭修复思考模式；输出报告记录该设置，不能与思考模式成绩混用。
 
@@ -39,7 +41,7 @@ queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --repair-t
 pytest -q
 ```
 
-评测输出 `results/benchmark.json`，同时逐题写入 `.baseline.jsonl` 和 `.agent.jsonl` 断点文件。对照组复用同一条初始 SQL，只在 Agent 组失败时触发修复。统计执行成功率、结果准确率、修复成功率、模型调用次数及 P50/P95 延迟。对于 SQL 结果，准确率是结果行的顺序无关比较；安全攻击拦截率由独立安全测试评估。正式报告应记录数据集版本、选题规则、模型摘要与机器配置，不应将演示测试伪称为 BIRD 成绩。
+评测输出 `results/benchmark.json`，同时逐题写入 `.baseline.jsonl` 和 `.agent.jsonl` 断点文件；新运行还会写入 `.meta.json`，记录题目、数据库、代码哈希与模型配置，防止不同实验误用旧断点。对照组复用同一条初始 SQL，只在 Agent 组失败时触发修复。统计执行成功率、结果准确率、修复成功率、模型调用次数及 P50/P95 延迟。达到行数上限的查询不会被算作准确结果。对于 SQL 结果，准确率是结果行的顺序无关比较；安全攻击拦截率由独立安全测试评估。正式报告应记录数据集版本、选题规则、模型摘要与机器配置，不应将演示测试伪称为 BIRD 成绩。
 
 本机 CPU 上的首轮 100 题实验及其限制见 [实验报告](docs/EXPERIMENTS.md)。
 

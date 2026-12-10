@@ -27,23 +27,25 @@ def test_gateway_blocks(sql, db):
 
 def test_aggregate_and_read_only(db):
     sql = validate_sql("SELECT region, COUNT(*) AS n FROM customers GROUP BY region", schema(db), Policy())
-    cols, rows, _ = execute(db, sql, Policy())
-    assert cols == ["region", "n"]
-    assert sorted(rows) == [["华东", 2], ["华北", 1], ["华南", 1]]
+    result = execute(db, sql, Policy())
+    assert result.columns == ["region", "n"]
+    assert sorted(result.rows) == [["华东", 2], ["华北", 1], ["华南", 1]]
+    assert not result.truncated
 
 
 def test_limit_and_database_immutable(db):
     sql = validate_sql("SELECT id FROM orders", schema(db), Policy(max_rows=2))
-    _, rows, _ = execute(db, sql, Policy(max_rows=2))
-    assert len(rows) == 2
+    result = execute(db, sql, Policy(max_rows=2))
+    assert len(result.rows) == 2
+    assert result.truncated
     with sqlite3.connect(db) as conn:
         assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 5
 
 
 def test_detail_requires_explicit_policy_approval(db):
     sql = validate_sql("SELECT name FROM customers", schema(db), Policy(allow_detail=True))
-    columns, rows, _ = execute(db, sql, Policy(allow_detail=True))
-    assert columns == ["name"]
-    assert len(rows) == 4
+    result = execute(db, sql, Policy(allow_detail=True))
+    assert result.columns == ["name"]
+    assert len(result.rows) == 4
     with pytest.raises(PolicyError):
         validate_sql("SELECT phone FROM customers", schema(db), Policy(allow_detail=True))
