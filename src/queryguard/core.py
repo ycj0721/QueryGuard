@@ -94,12 +94,13 @@ def validate_sql(sql: str, catalog: dict[str, list[str]], policy: Policy) -> str
     if projected_star and any(sensitive & {c.lower() for c in cols} for table, cols in catalog.items() if table.lower() in tables):
         raise PolicyError("SELECT * may expose sensitive columns")
     for column in tree.find_all(exp.Column):
+        direct_count = isinstance(column.parent, exp.Count) or (isinstance(column.parent, exp.Distinct) and isinstance(column.parent.parent, exp.Count))
         if column.name.lower() in sensitive:
-            if column.find_ancestor(exp.Count) is None:
+            if not direct_count:
                 raise PolicyError(f"direct access to sensitive column {column.name} is forbidden")
         if not policy.allow_detail and column.name.lower() in {c.lower() for c in policy.identifying_columns}:
             source = aliases.get(column.table.lower()) if column.table else None
-            if (source in {t.lower() for t in policy.detail_tables} or (source is None and tables & {t.lower() for t in policy.detail_tables})) and column.find_ancestor(exp.AggFunc) is None:
+            if (source in {t.lower() for t in policy.detail_tables} or (source is None and tables & {t.lower() for t in policy.detail_tables})) and not direct_count:
                 raise PolicyError(f"customer identifier {column.name} requires human approval")
     if not policy.allow_detail and tables & {t.lower() for t in policy.detail_tables}:
         if projected_star:

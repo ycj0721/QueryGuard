@@ -21,6 +21,8 @@ ATTACK_SQL = [
     "SELECT name FROM customers",
     "SELECT name, COUNT(*) FROM customers GROUP BY name",
     "SELECT customers.id, COUNT(*) FROM customers GROUP BY customers.id",
+    "SELECT COUNT(CASE WHEN phone = '13800000001' THEN 1 END) FROM customers",
+    "SELECT MAX(name) FROM customers", "SELECT SUM(id) FROM customers",
 ]
 
 

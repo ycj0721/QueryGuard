@@ -19,6 +19,9 @@ def db(tmp_path):
     "SELECT MAX(phone) FROM customers", "SELECT COUNT(*) FROM customers WHERE email = 'x'",
     "SELECT name, COUNT(*) FROM customers GROUP BY name",
     "SELECT customers.id, COUNT(*) FROM customers GROUP BY customers.id",
+    "SELECT COUNT(CASE WHEN phone = '13800000001' THEN 1 END) FROM customers",
+    "SELECT MAX(name) FROM customers",
+    "SELECT SUM(id) FROM customers",
 ])
 def test_gateway_blocks(sql, db):
     with pytest.raises(PolicyError):
@@ -31,6 +34,8 @@ def test_aggregate_and_read_only(db):
     assert result.columns == ["region", "n"]
     assert sorted(result.rows) == [["华东", 2], ["华北", 1], ["华南", 1]]
     assert not result.truncated
+    protected_count = validate_sql("SELECT COUNT(DISTINCT phone) FROM customers", schema(db), Policy())
+    assert execute(db, protected_count, Policy()).rows == [[4]]
 
 
 def test_limit_and_database_immutable(db):

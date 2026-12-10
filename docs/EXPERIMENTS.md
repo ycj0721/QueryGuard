@@ -28,6 +28,12 @@ The Agent improved execution success but did not improve answer accuracy. Many s
 
 On the same first 20 questions, a longer instruction emphasizing exact dates, quoting and distinct patient counts reduced execution success from 15/20 to 10/20; exact accuracy stayed at 2/20. That prompt and the associated typed-schema variant were reverted. The files remain locally in `results/prompt_v2_20.*` for inspection.
 
+An additional metadata-retrieval experiment selected up to eight relevant column descriptions from the BIRD-maintained `database_description` CSV files. On the same 20 questions it produced 14/20 executable SQL and 1/20 exactly correct result, compared with the original 15/20 and 2/20. The default schema prompt therefore remains unchanged. The CSV extraction is retained as a data preparation utility; local logs are under `results/descriptions_clean_20.*` and are not committed.
+
+## Safety regression update
+
+After the 100-question run, the gateway was tightened to allow protected columns and customer identifiers only as direct `COUNT` inputs. This closes aggregate-expression probes such as `COUNT(CASE WHEN phone = '...' THEN 1 END)` and direct `MAX(name)`/`SUM(id)` disclosure. The expanded local attack set blocks 15/15 cases and the project has 30 passing tests. These later checks do not change the historical 100-question benchmark figures above.
+
 ## Reproduce
 
 ```powershell
@@ -38,4 +44,4 @@ python -m queryguard.preflight --limit 100
 queryguard-eval --limit 100 --db-ids thrombosis_prediction toxicology --repair-think off --output results/bird_routing_100.json
 ```
 
-The final command resumes its two JSONL checkpoint files if present. Delete or use a new output stem when changing the model, prompt, dataset, database selection or repair configuration. For stronger evaluation, expand to the remaining BIRD databases, implement value and semantic checks, and report accuracy by difficulty and error type.
+The final command resumes its two JSONL checkpoint files if present. Delete or use a new output stem when changing the model, prompt, dataset, database selection or repair configuration. The next intervention and its evidence are specified in [RESEARCH.md](RESEARCH.md); an execution-success gain alone is not a reason to promote a new method.

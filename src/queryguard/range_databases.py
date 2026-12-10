@@ -80,9 +80,21 @@ def main():
                 raise ValueError(f"Expected one SQLite for {db_id}, got {matches}")
             destination = args.db_root / db_id / f"{db_id}.sqlite"
             destination.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(matches[0]) as source, destination.open("wb") as target:
-                shutil.copyfileobj(source, target)
-            print(f"Extracted {destination}: {destination.stat().st_size:,} bytes")
+            if not destination.is_file():
+                with archive.open(matches[0]) as source, destination.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+                print(f"Extracted {destination}: {destination.stat().st_size:,} bytes")
+            descriptions = [name for name in archive.namelist()
+                            if f"/{db_id}/database_description/" in name.replace("\\", "/") and name.lower().endswith(".csv")]
+            extracted = 0
+            for name in descriptions:
+                description_path = destination.parent / "database_description" / Path(name).name
+                description_path.parent.mkdir(parents=True, exist_ok=True)
+                if not description_path.is_file():
+                    with archive.open(name) as source, description_path.open("wb") as target:
+                        shutil.copyfileobj(source, target)
+                    extracted += 1
+            print(f"Found {len(descriptions)} column-description CSVs for {db_id}; extracted {extracted} new files")
 
 
 if __name__ == "__main__":
